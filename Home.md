@@ -36,7 +36,7 @@
 - Event-sourced repository implementation
 - Automatic aggregate reconstruction from events
 
-### 💫 5. Domain Implementation:
+### 💫 5. Domain Implementation
 - Rich domain model with business rules
 - Event-driven state changes
 - Factory methods for aggregate creation
