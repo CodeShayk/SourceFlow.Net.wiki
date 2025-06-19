@@ -1,6 +1,6 @@
 <div align="center">
   <h2> 📚 SourceFlow - Overview </h2>
-  <h3>🚀 Build better software with events as your foundation</h3>
+  <h3>🎯Build better software with events as your foundation</h3>
 </div>
 
 
