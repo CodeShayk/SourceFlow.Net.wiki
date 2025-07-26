@@ -1,9 +1,10 @@
 
-# Aggregate Root Framework
+# Aggregates
 
+## Aggregate Root Framework
 Domain-Driven Design (DDD) introduces several key tactical and strategic core concepts to help model complex business domains effectively.
 
-## Entities
+### Entities
 Entities are objects that have a distinct identity that persists over time, even as their attributes change. They are defined by their identity rather than their attributes. For example, a `Customer` entity might have an ID of 12345 - even if the customer changes their name, address, or email, they remain the same customer because their identity remains constant.
 
 Key characteristics:
@@ -12,7 +13,7 @@ Key characteristics:
 - Identity equality - two entities are equal if they have the same ID
 - Have a lifecycle - they can be created, modified, and potentially deleted
 
-## Value Objects
+### Value Objects
 
 Value objects represent concepts that are defined entirely by their attributes rather than having a distinct identity. They are immutable and interchangeable with other value objects that have the same values. A classic example is `Money` - two $20 bills are equivalent regardless of their serial numbers, or an `Address` where "123 Main St, New York, NY 10001" is the same wherever it appears.
 
@@ -22,7 +23,7 @@ Key characteristics:
 - Structural equality - two value objects are equal if all their attributes are equal
 - Side-effect free behavior - operations don't modify the object but return new instances
 
-## Aggregate Root
+### Aggregate Root
 
 An aggregate is a cluster of related entities and value objects that are treated as a single unit for data consistency. The aggregate root is the only entity within the aggregate that external objects can hold references to. It acts as the gatekeeper, ensuring that all business rules and invariants within the aggregate are maintained.
 
@@ -35,7 +36,7 @@ Key characteristics:
 - Only aggregate roots can be retrieved from repositories
 - Changes to the aggregate are committed as a single transaction
 
-## Bounded Context
+### Bounded Context
 
 A bounded context is a strategic design pattern that defines explicit boundaries within which a particular domain model applies. It's essentially a conceptual boundary where specific terms, definitions, and rules have consistent meaning. Different bounded contexts can have different models for the same real-world concept.
 
@@ -48,7 +49,7 @@ Key characteristics:
 - Helps manage complexity in large systems
 - Guides team organization and service boundaries
 
-## How They Work Together
+### How They Work Together
 
 These concepts work together to create a cohesive domain model:
 
@@ -58,3 +59,80 @@ These concepts work together to create a cohesive domain model:
 4. **Value objects** capture important concepts without identity
 
 This layered approach helps manage complexity by providing clear boundaries, consistent language, and well-defined responsibility areas within your domain model.
+
+## SourceFlow: How to Define an Aggregate
+
+### Aggregate Definition
+To define a root aggregate you need to derive from `Aggrgate<TEntity>` base class. The `TEntity` is the root entity that is represented by the Aggregate.
+Example: Suppose when we need to define a root aggregate that can encapsulate the business functions or behaviour applicable to a bank account entity. Then we first need to define the `BankAccount` entity that represents the domain object that stores the state of the account. To define an Entity we need to derive from `IEntity` interface.
+```
+ public class BankAccount : IEntity
+ {
+     public int Id { get; set; }
+     public DateTime CreatedOn { get; set; } = DateTime.UtcNow;
+     public string AccountName { get; set; } = string.Empty;
+     public decimal Balance { get; set; }
+     public bool IsClosed { get; set; }
+     public string ClosureReason { get; internal set; }
+     public DateTime ActiveOn { get; internal set; }
+ }
+```
+Once you define the root entity, you can proceed to implement the Aggregate class to define the business operation that could change the state of the aggregate entity.
+To define the Bank Acount root aggregate. You need to implement from `Aggregate<BankAccount` base class.
+```
+    public class AccountAggregate : Aggregate<BankAccount>
+    {
+        public void CreateAccount(int accountId, string holder, decimal amount)
+        {
+            Send(new CreateAccount(new Payload
+            {
+                Id = accountId,
+                AccountName = holder,
+                InitialAmount = amount
+            }));
+        }
+
+        public void Deposit(int accountId, decimal amount)
+        {
+            Send(new DepositMoney(new TransactPayload
+            {
+                Id = accountId,
+                Amount = amount,
+                Type = TransactionType.Deposit
+            }));
+        }
+
+        public void Withdraw(int accountId, decimal amount)
+        {
+            Send(new WithdrawMoney(new TransactPayload
+            {
+                Id = accountId,
+                Amount = amount,
+                Type = TransactionType.Withdrawal
+            }));
+        }
+
+        public void Close(int accountId, string reason)
+        {
+            Send(new CloseAccount(new ClosurePayload
+            {
+                Id = accountId,
+                ClosureReason = reason
+            }));
+        }
+    }
+}
+```
+Each operation on the root aggregate is performed by sending a `command`. The command is implemented from `ICommand` interface and contains the payload required to perform the bsuiness operation that basically could change the state of teh aggregate entity. In the above aggregate, the business operations for create account, deposit and withdrawal of money, closure of account are all done by raising relevant commands with appropriate payload.
+
+
+
+
+
+
+
+
+
+
+
+
