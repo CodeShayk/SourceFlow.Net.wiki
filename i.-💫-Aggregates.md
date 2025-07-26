@@ -1,6 +1,4 @@
 
-# 💫 Aggregates
-
 ## ⚡Aggregate Root Framework
 Domain-Driven Design (DDD) introduces several key tactical and strategic core concepts to help model complex business domains effectively.
 
