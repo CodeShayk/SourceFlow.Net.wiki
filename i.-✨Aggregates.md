@@ -173,7 +173,7 @@ Example: `AccountAggregate` below.
 
 ```
 ### Command Stream
-The sequence of commands raised by the aggregate are stored in the command store. The Aggregate could choose to replay the stream of commands. The comamnd handling needs to handle the command idempotently to recreaete the same state each time upon replay. When commands are replayed, the `Command.Metadata.IsReplay` property in command is set to `true` to differentiate the replay command processing.
+The sequence of commands raised by the aggregate are stored in the command store. The Aggregate could choose to replay the stream of commands. 
 
 **Note:** You need to provide the implementation of `ICommandStore` interface to manage the stream of commends.
 ```
