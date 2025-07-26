@@ -26,6 +26,7 @@ Sagas typically work with commands in this flow:
 - Compensation Logic: Design compensation actions that can reliably undo the effects of successful steps
 
 ## 💫SourceFlow: How to define a Saga?
+### Saga Definition
 To define a Saga, you need to implement from `Saga<TEntity>` base class. TEntity is the aggregate entity class that the saga applies changes as a result of handling commands. To subscribe to individual commands raised by the Aggregate class, The saga needs to implement `IHandles<TCommand>` interface where TCommand is the type of command raised by associated Aggregate.
 Example: AccountSaga below.
 ```
@@ -139,8 +140,31 @@ public class AccountSaga : Saga<BankAccount>,
     }
 }
 ```
+### Aggregate Entity (State Management)
+In the above example saga implementation, each command handler updates the state of the bank account entity. saga has access to the entity repository for retrieving and persisting aggregate entity. 
 
+**Note:** You need to provide the implementation of `IRepository` interface to manage entities.
 
+### Domain Events
+In addition to the state management, saga (handlers) can raise domain events as a result of change by the business operation.
+An Event is an Implementation of `Event<TPayload>` base class. The payload is basically the encapsulated entity (instance of IEntity) affected by the event. Other aggregates can subcribe to events from associated or other sagas. 
+
+Example: `AccountSaga` below - uses Raise() methos to publish a domain event.
+
+```
+ public class AccountSaga : Saga<BankAccount>,
+                           IHandles<CreateAccount>
+ {
+    public async Task Handle(CreateAccount command)
+    {
+        .......
+        await Raise(new AccountCreated(account));
+    }
+ }
+```
+
+### Command Stream
+The Aggregate could replay the stream of commands. The Saga needs to handle the commands idempotently to recreate the same state each time upon replay. When commands are replayed, the `Command.Metadata.IsReplay` property in command is set to `true` to differentiate the replay command processing. 
 
 
 
