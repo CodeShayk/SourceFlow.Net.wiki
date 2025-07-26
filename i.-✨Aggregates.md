@@ -123,7 +123,6 @@ To define the Bank Acount root aggregate. You need to implement from `Aggregate<
 ```
 ### Commands
 Each operation on the root aggregate is performed by sending a `command`. A command is an implementation of `Command<TPayload>` base class with TPayload that contains the data required to perform the business operation. The command when handled could change the state of the aggregate entity. In the above aggregate, the business operations for create account, deposit and withdrawal of money, closure of account are performed by raising relevant commands with appropriate payloads.
-Example: CreateAccount Command.
 ```
 public abstract class Command<TPayload> : ICommand
     where TPayload : class, IPayload, new()
@@ -140,9 +139,21 @@ public abstract class Command<TPayload> : ICommand
     public TPayload Payload { get; set; }
 }
 ```
+Example: CreateAccount Command.
+```
+public class CreateAccount : Command<AccountPayload>
+{
+    public CreateAccount(AccountPayload payload) : base(payload)
+    {
+    }
+}
+```
 
 ### Domain Events
-An aggregate can subscribe to domain events raised in the system. An Event is an Implementation of `Event<TPayload>` base class. The payload is basically the encapsulated entity (instance of IEntity) affected by the event. To subscribe to an event, the aggregate needs to implement `ISubscribes<TEvent>` interface. 
+An aggregate can subscribe to domain events raised in the system. An Event is an Implementation of `Event<TPayload>` base class. The payload is basically the encapsulated entity (instance of IEntity) affected by the event. 
+
+To subscribe to an event, the aggregate needs to implement `ISubscribes<TEvent>` interface.
+
 Example: `AccountAggregate` below.
 
 ```
@@ -162,9 +173,18 @@ Example: `AccountAggregate` below.
 
 ```
 ### Command Stream
+The sequence of commands raised by the aggregate are stored in the command store. The Aggregate could choose to replay the stream of commands. The comamnd handling needs to handle the command idempotently to recreaete the same state each time upon replay. When commands are replayed, the `Command.Metadata.IsReplay` property in command is set to `true` to differentiate the replay command processing.
 
-
-...
+**Note:** You need to provide the implementation of `ICommandStore` interface to manage the stream of commends.
+```
+public class AccountAggregate : Aggregate<BankAccount>
+{
+    public void Replay(int AggregateId)
+    {
+        base.Replay(AggregateId);
+    }
+}
+```
 
 
 
