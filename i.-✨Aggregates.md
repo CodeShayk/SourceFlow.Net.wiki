@@ -141,6 +141,33 @@ public abstract class Command<TPayload> : ICommand
 }
 ```
 
+### Domain Events
+An aggregate can subscribe to domain events raised in the system. An Event is an Implementation of `Event<TPayload>` base class. The payload is basically the encapsulated entity (instance of IEntity) affected by the event. To subscribe to an event, the aggregate needs to implement `ISubscribes<TEvent>` interface. 
+Example: `AccountAggregate` below.
+
+```
+ public class AccountAggregate : Aggregate<BankAccount>,
+                                 ISubscribes<AccountCreated>
+
+ {
+    public Task Handle(AccountCreated @event)
+    {
+      return Send(new ActivateAccount(new ActivationPayload
+      {
+         Id = @event.Payload.Id,
+         ActiveOn = DateTime.UtcNow,
+      }));
+    }
+ }
+
+```
+### Command Stream
+
+
+...
+
+
+
 
 
 
