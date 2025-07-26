@@ -146,7 +146,8 @@ In the above example saga implementation, each command handler updates the state
 **Note:** You need to provide the implementation of `IRepository` interface to manage entities.
 
 ### Domain Events
-In addition to the state management, saga (handlers) can raise domain events as a result of change by the business operation.
+In addition to the state management, saga (handlers) can raise domain events as a result of change by the business operation. Saga should always raise domain events to reflect entity created, updated or deleted state changes.
+
 An Event is an Implementation of `Event<TPayload>` base class. The payload is basically the encapsulated entity (instance of IEntity) affected by the event. Other aggregates can subcribe to events from associated or other sagas. 
 
 Example: `AccountSaga` below - uses Raise() methos to publish a domain event.
@@ -165,11 +166,4 @@ Example: `AccountSaga` below - uses Raise() methos to publish a domain event.
 
 ### Command Stream
 The Aggregate could replay the stream of commands. The Saga needs to handle the commands idempotently to recreate the same state each time upon replay. When commands are replayed, the `Command.Metadata.IsReplay` property in command is set to `true` to differentiate the replay command processing. 
-
-
-
-
-
-
-
 
