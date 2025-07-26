@@ -121,6 +121,9 @@ To define the Bank Acount root aggregate. You need to implement from `Aggregate<
     }
 }
 ```
+
+**Important:** To instantiate an Aggregate, you need to use the `Create<TAggregate>()` method on `IAggregateFactory`. You need to inject the factory interface in your service and call the create method to get the desired aggregate (TAggregate).
+
 ### Commands
 Each operation on the root aggregate is performed by sending a `command`. A command is an implementation of `Command<TPayload>` base class with TPayload that contains the data required to perform the business operation. The command when handled could change the state of the aggregate entity. In the above aggregate, the business operations for create account, deposit and withdrawal of money, closure of account are performed by raising relevant commands with appropriate payloads.
 ```
