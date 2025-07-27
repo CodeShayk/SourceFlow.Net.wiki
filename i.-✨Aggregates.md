@@ -123,6 +123,32 @@ To define the Bank Acount root aggregate. You need to implement from `Aggregate<
 ```
 
 **Important:** To instantiate an Aggregate, you need to use the `Create<TAggregate>()` method on `IAggregateFactory`. You need to inject the factory interface in your service and call the create method to get the desired aggregate (TAggregate).
+```
+public class AccountService : IAccountService
+{
+    private IAggregateFactory aggregateFactory;
+    public AccountService (IAggregateFactory aggregateFactory)=> this.aggregateFactory = aggregateFactory;
+
+    public async Task<int> CreateAccountAsync(string accountHolderName, decimal initialBalance)
+    {
+        if (string.IsNullOrEmpty(accountHolderName))
+            throw new ArgumentException("Account create requires account holder name.", nameof(accountHolderName));
+
+        if (initialBalance <= 0)
+            throw new ArgumentException("Account create requires initial amount.", nameof(initialBalance));
+
+        var account = await aggregateFactory.Create<AccountAggregate>();
+        if (account == null)
+            throw new InvalidOperationException("Failed to create account aggregate");
+
+        var accountId = new Random().Next(); // Simulating a unique account ID generation
+
+        account.CreateAccount(accountId, accountHolderName, initialBalance);
+
+        return accountId;
+    }
+  }
+```
 
 ### Commands
 Each operation on the root aggregate is performed by sending a `command`. A command is an implementation of `Command<TPayload>` base class with TPayload that contains the data required to perform the business operation. The command when handled could change the state of the aggregate entity. In the above aggregate, the business operations for create account, deposit and withdrawal of money, closure of account are performed by raising relevant commands with appropriate payloads.
