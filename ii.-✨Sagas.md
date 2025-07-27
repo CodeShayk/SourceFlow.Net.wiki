@@ -149,6 +149,14 @@ In the above example saga implementation, each command handler updates the state
 In addition to the state management, saga (handlers) can raise domain events as a result of change by the business operation. Saga should always raise domain events to reflect entity created, updated or deleted state changes.
 
 An Event is an Implementation of `Event<TPayload>` base class. The payload is basically the encapsulated entity (instance of IEntity) affected by the event. Other aggregates can subcribe to events from associated or other sagas. 
+```
+public class AccountCreated : Event<BankAccount>
+{
+    public AccountCreated(BankAccount payload) : base(payload)
+    {
+    }
+}
+```
 
 Example: `AccountSaga` below - uses Raise() methos to publish a domain event.
 
