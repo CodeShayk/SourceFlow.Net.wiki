@@ -126,14 +126,15 @@ public class AccountViewModel : IViewModel
 
 ```
 ┌─────────────────────┐    ┌─────────────────────┐    ┌─────────────────────┐
-│     Services        │    │    Aggregates       │    │    Projections      │
+│     Aggregate       │    │        Sagas        │    │    Projections      │
 │                     │    │                     │    │                     │
 │ ┌─────────────────┐ │    │ ┌─────────────────┐ │    │ ┌─────────────────┐ │
-│ │ AccountService  │ │    │ │ AccountAggregate│ │    │ │   AccountView   │ │
+│ │ AccountAggregate│ │    │ │ AccountSaga     │ │    │ │   AccountView   │ │
 │ └─────────────────┘ │    │ └─────────────────┘ │    │ └─────────────────┘ │
 └─────────────────────┘    └─────────────────────┘    └─────────────────────┘
-           │                           │                           │
-           ▼                           ▼                           ▼
+  Commands │                  Events   │                 ^          │
+           |                           |     |--Events---|       ViewData   
+           ▼                           ▼     |                      ▼
 ┌─────────────────────┐    ┌─────────────────────┐    ┌─────────────────────┐
 │   Command Bus       │    │     Event Queue     │    │   View Provider     │
 │                     │    │                     │    │                     │
@@ -142,13 +143,14 @@ public class AccountViewModel : IViewModel
 │ │ CommandReplayer │ │    │ │  Dispatchers    │ │    │ │                 │ │
 │ └─────────────────┘ │    │ └─────────────────┘ │    │ └─────────────────┘ │
 └─────────────────────┘    └─────────────────────┘    └─────────────────────┘
-           │                           │                           │
-           ▼                           ▼                           ▼
+  Commands │     │--------------------Commands-------------------
+           │                                                    │
+           ▼                                                    ▼
 ┌─────────────────────┐    ┌─────────────────────┐    ┌─────────────────────┐
-│     Sagas           │    │     Repository      │    │   Command Store     │
+│       Sagas         │    │     Repository      │    │   Command Store     │
 │                     │    │                     │    │                     │
-│ ┌─────────────────┐ │    │ ┌─────────────────┐ │    │ ┌─────────────────┐ │
-│ │  AccountSaga    │ │    │ │InMemoryRepository│ │    │ │InMemoryCommStore│ │
+│ ┌─────────────────┐ │--->│ ┌─────────────────┐ │    │ ┌─────────────────┐ │
+│ │  AccountSaga    │ │    │ │InMemoryRepository││    │ │InMemoryCommStore│ │
 │ └─────────────────┘ │    │ └─────────────────┘ │    │ └─────────────────┘ │
 └─────────────────────┘    └─────────────────────┘    └─────────────────────┘
 ```
