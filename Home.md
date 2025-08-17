@@ -1,4 +1,4 @@
-# SourceFlow.Net - Complete Developer Guide
+# SourceFlow.Net - Complete Guide
 
 ## Table of Contents
 1. [Introduction](#introduction)
