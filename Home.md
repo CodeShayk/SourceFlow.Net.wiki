@@ -85,6 +85,7 @@ public class BankAccount : IEntity
 ```
 
 **Value Objects**: Immutable objects representing descriptive aspects
+
 **Domain Events**: Meaningful occurrences within the domain
 
 ### Command Query Responsibility Segregation (CQRS)
