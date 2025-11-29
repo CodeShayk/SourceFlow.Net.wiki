@@ -217,7 +217,7 @@ public class AccountView : View<AccountViewModel>,
 
 ```bash
 # Install the core package
-dotnet add package SourceFlow
+dotnet add package SourceFlow.Net
 
 # Install Entity Framework persistence
 dotnet add package SourceFlow.Stores.EntityFramework
