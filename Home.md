@@ -8,11 +8,12 @@
 5. [Framework Components](#framework-components)
 6. [Persistence with Entity Framework](#persistence-with-entity-framework)
 7. [EntityFramework Usage Examples](#entityframework-usage-examples)
-8. [Implementation Guide](#implementation-guide)
-9. [Advanced Features](#advanced-features)
-10. [Performance and Observability](#performance-and-observability)
-11. [Best Practices](#best-practices)
-12. [FAQ](#faq)
+8. [Cloud Integration (AWS)](#cloud-integration-aws)
+9. [Implementation Guide](#implementation-guide)
+10. [Advanced Features](#advanced-features)
+11. [Performance and Observability](#performance-and-observability)
+12. [Best Practices](#best-practices)
+13. [FAQ](#faq)
 
 ---
 
@@ -31,6 +32,8 @@ SourceFlow.Net provides a complete toolkit for event sourcing, domain modeling, 
 * 📊 **Event Sourcing Foundation** - Event-first design with full audit trail
 * 🧱 **Clean Architecture** - Clear separation of concerns and dependency management
 * 💾 **Flexible Persistence** - Multiple storage options including Entity Framework Core
+* ☁️ **Cloud-Native Messaging** - AWS SQS/SNS integration for distributed command and event processing
+* 🔐 **Message Security** - KMS envelope encryption and sensitive data masking for cloud messages
 * 🔄 **Event Replay** - Built-in command replay for debugging and state reconstruction
 * 🎯 **Type Safety** - Strongly-typed commands, events, and projections
 * 📦 **Dependency Injection** - Seamless integration with .NET DI container
@@ -103,19 +106,14 @@ public class AccountAggregate : Aggregate<BankAccount>
 
 **Sagas**: Orchestrate long-running business processes
 ```csharp
-public class AccountSaga : Saga<BankAccount>,
-    IHandles<CreateAccount>,
-    IHandlesWithEvent<CreateAccount, AccountCreated>
+public class AccountSaga : Saga<BankAccount>, IHandles<CreateAccount>
 {
-    public async Task<BankAccount> Handle(BankAccount entity, CreateAccount command)
+    public async Task Handle(CreateAccount command)
     {
-        // Validate and update entity
-        entity.AccountName = command.Payload.AccountName;
-        entity.Balance = command.Payload.InitialAmount;
-        entity.CreatedOn = DateTime.UtcNow;
-
-        // Return entity - saga framework automatically persists and raises AccountCreated event
-        return entity;
+        // Validate, persist, and raise events
+        var account = new BankAccount { /* ... */ };
+        await repository.Persist(account);
+        await Raise(new AccountCreated(account));
     }
 }
 ```
@@ -149,39 +147,17 @@ public class AccountViewModel : IViewModel
 
 #### Projections: Update read models based on events
 ```csharp
-public class AccountView : View<AccountViewModel>,
-    IProjectOn<AccountCreated>,
-    IProjectOn<MoneyDeposited>
+public class AccountProjection : IProjectOn<AccountCreated>, IProjectOn<MoneyDeposited>
 {
-    public AccountView(
-        IViewModelStoreAdapter viewModelStore,
-        ILogger<IView> logger)
-        : base(viewModelStore, logger)
+    public async Task Apply(AccountCreated @event)
     {
-    }
-
-    public async Task<AccountViewModel> On(AccountCreated @event)
-    {
-        var viewModel = new AccountViewModel
+        var view = new AccountViewModel
         {
             Id = @event.Payload.Id,
             AccountName = @event.Payload.AccountName,
-            CurrentBalance = @event.Payload.Balance,
-            CreatedDate = @event.Payload.CreatedOn
+            CurrentBalance = @event.Payload.Balance
         };
-
-        // Return view model - framework automatically persists it
-        return viewModel;
-    }
-
-    public async Task<AccountViewModel> On(MoneyDeposited @event)
-    {
-        var viewModel = await Find<AccountViewModel>(@event.Payload.Id);
-        viewModel.CurrentBalance = @event.Payload.Balance;
-        viewModel.TransactionCount++;
-        viewModel.LastUpdated = DateTime.UtcNow;
-
-        return viewModel;
+        await provider.Push(view);
     }
 }
 ```
@@ -192,7 +168,7 @@ public class AccountView : View<AccountViewModel>,
 
 ### High-Level Architecture
 
-<img src="https://github.com/CodeShayk/SourceFlow.Net/blob/v1.0.0/Images/Architecture-Complete.png" alt="architecture" style="width:1100px; height:400px"/>
+<img src="https://github.com/CodeShayk/SourceFlow.Net/blob/v1.0.0/Images/Architecture.png" alt="architecture" style="width:1100px; height:400px"/>
 
 ### Component Interactions
 
@@ -206,8 +182,46 @@ public class AccountView : View<AccountViewModel>,
 8. **Command Store** persists commands for replay capability
 9. **Entity Store** persists root aggregates (entities) within bounded context
 10. **ViewModel Store** persists transformed view models from events
-  
+
 **Entity Framework Stores** provide persistence using EF Core with support for multiple databases
+
+### Cloud-Native Extension
+
+When the **SourceFlow.Cloud.AWS** package is added, the architecture extends to distributed systems:
+
+1. **Cloud Command Dispatcher** routes commands to **Amazon SQS** queues (Standard or FIFO)
+2. **Cloud Event Dispatcher** publishes events to **Amazon SNS** topics with fan-out to subscribers
+3. **Bus Bootstrapper** (`IHostedService`) auto-provisions queues, topics, and subscriptions at startup
+4. **Cloud Listeners** poll SQS queues and feed messages back into the local Command Bus / Event Queue
+5. **Idempotency Service** prevents duplicate message processing across multiple instances
+6. **KMS Encryption** provides envelope encryption for sensitive message payloads
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Application Instance                                       │
+│  ┌──────────┐    ┌──────────┐    ┌──────────────────────┐  │
+│  │ Aggregate │───>│ Command  │───>│ SQS Command          │  │
+│  │           │    │ Bus      │    │ Dispatcher            │  │
+│  └──────────┘    └──────────┘    └──────────┬───────────┘  │
+│                                              │              │
+│  ┌──────────┐    ┌──────────┐    ┌──────────▼───────────┐  │
+│  │ Views    │<───│ Event    │<───│ SNS Event             │  │
+│  │          │    │ Queue    │    │ Dispatcher             │  │
+│  └──────────┘    └──────────┘    └──────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────┐    ┌──────────────────────────┐  │
+│  │ SQS Command Listener │    │ Idempotency Service      │  │
+│  │ (polls queues)       │    │ (duplicate detection)    │  │
+│  └──────────────────────┘    └──────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+         │                              │
+         ▼                              ▼
+   ┌───────────┐                 ┌────────────┐
+   │ Amazon    │                 │ Amazon     │
+   │ SQS       │                 │ SNS        │
+   │ Queues    │<────────────────│ Topics     │
+   └───────────┘  (subscription) └────────────┘
+```
 
 ---
 
@@ -217,10 +231,13 @@ public class AccountView : View<AccountViewModel>,
 
 ```bash
 # Install the core package
-dotnet add package SourceFlow.Net
+dotnet add package SourceFlow
 
 # Install Entity Framework persistence
 dotnet add package SourceFlow.Stores.EntityFramework
+
+# Install AWS cloud messaging (optional)
+dotnet add package SourceFlow.Cloud.AWS
 ```
 
 ### Basic Setup
@@ -310,36 +327,27 @@ public abstract class Aggregate<TEntity> : IAggregate
 Sagas handle commands and coordinate business processes, maintaining consistency across aggregate boundaries.
 
 ```csharp
-public abstract class Saga<TAggregate> : ISaga<TAggregate>
-    where TAggregate : class, IEntity
+public abstract class Saga<TEntity> : ISaga
+    where TEntity : class, IEntity
 {
-    protected Lazy<ICommandPublisher> commandPublisher;
+    protected IEntityStoreAdapter repository;
+    protected ICommandPublisher commandPublisher;
     protected IEventQueue eventQueue;
-    protected IEntityStoreAdapter entityStore;
-    protected ILogger<ISaga> logger;
-
-    public Saga(
-        Lazy<ICommandPublisher> commandPublisher,
-        IEventQueue eventQueue,
-        IEntityStoreAdapter entityStore,
-        ILogger<ISaga> logger);
+    protected ILogger logger;
 
     // Publish commands
-    protected Task Publish<TCommand>(TCommand command) where TCommand : ICommand;
+    protected async Task Publish<TCommand>(TCommand command);
 
     // Raise events
-    protected Task Raise<TEvent>(TEvent @event) where TEvent : IEvent;
+    protected async Task Raise<TEvent>(TEvent @event);
 }
 ```
 
 **Key Features:**
-- Command handling via `IHandles<TCommand>` with signature: `Task<TAggregate> Handle(TAggregate entity, TCommand command)`
-- Automatic event raising via `IHandlesWithEvent<TCommand, TEvent>` - events are automatically raised after successful persistence
-- Entity store access for persistence (renamed from repository to entityStore)
+- Dynamic command handling via `IHandles<TCommand>`
+- Event publishing
+- Repository access for persistence
 - Built-in logging
-- Lazy-loaded command publisher for preventing circular dependencies
-- Entities are automatically persisted and returned after Handle completes
-- Return null from Handle to skip persistence
 
 ### 3. Command Bus
 
@@ -390,7 +398,7 @@ Persists domain entities
 ```csharp
 public interface IEntityStore
 {
-    Task<TEntity> Persist<TEntity>(TEntity entity) where TEntity : class, IEntity;
+    Task Persist<TEntity>(TEntity entity) where TEntity : class, IEntity;
     Task<TEntity> Get<TEntity>(int id) where TEntity : class, IEntity;
     Task Delete<TEntity>(TEntity entity) where TEntity : class, IEntity;
 }
@@ -401,7 +409,7 @@ Persists read models (projections)
 ```csharp
 public interface IViewModelStore
 {
-    Task<TViewModel> Persist<TViewModel>(TViewModel model) where TViewModel : class, IViewModel;
+    Task Persist<TViewModel>(TViewModel model) where TViewModel : class, IViewModel;
     Task<TViewModel> Get<TViewModel>(int id) where TViewModel : class, IViewModel;
     Task Delete<TViewModel>(TViewModel model) where TViewModel : class, IViewModel;
 }
@@ -1392,6 +1400,388 @@ builder.Services.AddScoped(sp =>
 
 ---
 
+## Cloud Integration (AWS)
+
+SourceFlow.Cloud.AWS extends the framework with distributed command and event processing using Amazon SQS, SNS, and KMS. It enables multiple application instances to communicate through cloud messaging while preserving the same CQRS and event-sourcing patterns used locally.
+
+### Installation
+
+```bash
+dotnet add package SourceFlow.Cloud.AWS
+```
+
+**Prerequisites**: SourceFlow >= 2.0.0, .NET Standard 2.1 / .NET 8.0+ / .NET 9.0+ / .NET 10.0+
+
+### Quick Start
+
+```csharp
+using SourceFlow.Cloud.AWS;
+using Amazon;
+
+// Register SourceFlow core
+services.UseSourceFlow(typeof(Program).Assembly);
+
+// Configure AWS cloud messaging
+services.UseSourceFlowAws(
+    options =>
+    {
+        options.Region = RegionEndpoint.USEast1;
+        options.MaxConcurrentCalls = 10;
+    },
+    bus => bus
+        .Send
+            .Command<CreateOrderCommand>(q => q.Queue("orders.fifo"))
+            .Command<ProcessPaymentCommand>(q => q.Queue("payments.fifo"))
+        .Raise
+            .Event<OrderCreatedEvent>(t => t.Topic("order-events"))
+            .Event<PaymentProcessedEvent>(t => t.Topic("payment-events"))
+        .Listen.To
+            .CommandQueue("orders.fifo")
+            .CommandQueue("payments.fifo")
+        .Subscribe.To
+            .Topic("order-events")
+            .Topic("payment-events"));
+```
+
+This registers AWS dispatchers, configures routing, starts SQS listeners, and automatically provisions queues/topics/subscriptions at startup via the `AwsBusBootstrapper` hosted service.
+
+### Bus Configuration API
+
+The fluent bus configuration API maps commands to SQS queues and events to SNS topics:
+
+#### Send Commands to SQS Queues
+
+```csharp
+.Send
+    .Command<CreateOrderCommand>(q => q.Queue("orders.fifo"))    // FIFO queue
+    .Command<SendEmailCommand>(q => q.Queue("notifications"))     // Standard queue
+```
+
+- **FIFO queues** (name ends with `.fifo`): Exactly-once processing, strict ordering per message group, content-based deduplication
+- **Standard queues**: High throughput, at-least-once delivery, best-effort ordering
+
+#### Raise Events to SNS Topics
+
+```csharp
+.Raise
+    .Event<OrderCreatedEvent>(t => t.Topic("order-events"))
+    .Event<PaymentProcessedEvent>(t => t.Topic("payment-events"))
+```
+
+Events are published to SNS topics using the publish-subscribe pattern with fan-out to all subscribed queues.
+
+#### Listen to Command Queues
+
+```csharp
+.Listen.To
+    .CommandQueue("orders.fifo")
+    .CommandQueue("payments.fifo")
+```
+
+Listeners poll SQS queues and feed received messages back into the local Command Bus for saga processing.
+
+#### Subscribe to Event Topics
+
+```csharp
+.Subscribe.To
+    .Topic("order-events")
+    .Topic("payment-events")
+```
+
+SNS topics are subscribed to the first configured command queue, enabling event-driven cross-service communication.
+
+### Configuration Options
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `Region` | `RegionEndpoint` | Required | AWS region for SQS/SNS/KMS |
+| `EnableCommandRouting` | `bool` | `true` | Enable command dispatching to SQS |
+| `EnableEventRouting` | `bool` | `true` | Enable event publishing to SNS |
+| `EnableCommandListener` | `bool` | `true` | Enable SQS command polling |
+| `EnableEventListener` | `bool` | `true` | Enable SNS event listener |
+| `MaxConcurrentCalls` | `int` | `10` | Max concurrent message processing |
+| `EnableEncryption` | `bool` | `false` | Enable KMS message encryption |
+| `KmsKeyId` | `string` | `null` | KMS key ID or alias |
+
+### Message Encryption (KMS)
+
+Enable envelope encryption for sensitive message payloads:
+
+```csharp
+services.UseSourceFlowAws(
+    options =>
+    {
+        options.Region = RegionEndpoint.USEast1;
+        options.EnableEncryption = true;
+        options.KmsKeyId = "alias/sourceflow-key";
+    },
+    bus => ...);
+```
+
+**Encryption flow**: Generate data key (KMS) -> Encrypt message (data key) -> Encrypt data key (KMS master key) -> Store encrypted message + encrypted data key in SQS.
+
+**Decryption flow**: Retrieve encrypted message -> Decrypt data key (KMS) -> Decrypt message (data key) -> Plaintext message.
+
+### Automatic Resource Provisioning
+
+The `AwsBusBootstrapper` runs as an `IHostedService` at startup and automatically creates:
+
+- **SQS queues**: Standard and FIFO with dead letter queues, configurable retention and visibility timeout
+- **SNS topics**: With display names
+- **SNS-to-SQS subscriptions**: Raw message delivery enabled, with queue policy updates for SNS publish permissions
+
+All provisioning operations are idempotent — safe to run on every application startup.
+
+### Idempotency
+
+#### In-Memory (Single Instance)
+
+Automatically registered when using `UseSourceFlowAws()`. Suitable for single-instance deployments.
+
+#### SQL-Based (Multi-Instance)
+
+For production with multiple application instances processing the same queues:
+
+```csharp
+// Install: dotnet add package SourceFlow.Stores.EntityFramework
+
+// Register SQL-backed idempotency (replaces in-memory default)
+services.AddSourceFlowIdempotency(
+    connectionString: configuration.GetConnectionString("IdempotencyStore"),
+    cleanupIntervalMinutes: 60);
+
+// Then configure AWS
+services.UseSourceFlowAws(options => ..., bus => ...);
+```
+
+The `EfIdempotencyService` uses database transactions for thread-safe duplicate detection across instances, with automatic background cleanup of expired records.
+
+### Command and Event Flow
+
+**Command Flow (SQS)**:
+```
+Aggregate.Send(command)
+    → CommandBus (assigns sequence number)
+    → AwsSqsCommandDispatcher (checks routing, encrypts if enabled)
+    → SQS Queue (message persisted)
+    → AwsSqsCommandListener (polls queue, decrypts, idempotency check)
+    → CommandBus.Publish (local processing)
+    → Saga handles command
+```
+
+**Event Flow (SNS → SQS)**:
+```
+Saga.Raise(event)
+    → EventQueue (enqueues event)
+    → AwsSnsEventDispatcher (checks routing, publishes to SNS)
+    → SNS Topic (fan-out to subscribers)
+    → SQS Queue (subscribed to topic)
+    → AwsSqsCommandListener (polls queue, idempotency check)
+    → EventQueue.Enqueue (local processing)
+    → Views/Aggregates handle event
+```
+
+### Health Checks
+
+```csharp
+services.AddHealthChecks()
+    .AddCheck<AwsHealthCheck>("aws");
+```
+
+Checks SQS connectivity, SNS connectivity, KMS access (if encryption enabled), and queue/topic existence.
+
+### Observability
+
+**Activity Source**: `SourceFlow.Cloud.AWS`
+
+**Traces**:
+- `AwsSqsCommandDispatcher.Dispatch` — Command dispatch to SQS
+- `AwsSnsEventDispatcher.Dispatch` — Event publish to SNS
+- `AwsSqsCommandListener.ProcessMessage` — Message processing from SQS
+
+**Metrics**:
+- `sourceflow.aws.command.dispatched` / `dispatch_duration` / `dispatch_error`
+- `sourceflow.aws.event.published` / `publish_duration` / `publish_error`
+- `sourceflow.aws.message.received` / `processed` / `processing_duration` / `processing_error`
+
+Trace context is propagated via SQS message attributes for end-to-end distributed tracing.
+
+### Local Development with LocalStack
+
+LocalStack provides local AWS service emulation for development and testing.
+
+#### Quick Start (Recommended)
+
+```bash
+# PowerShell (Windows)
+./tests/SourceFlow.Cloud.AWS.Tests/run-integration-tests.ps1
+
+# Bash (Linux/macOS/WSL)
+./tests/SourceFlow.Cloud.AWS.Tests/run-integration-tests.sh
+```
+
+The scripts start a LocalStack Docker container, wait for SQS/SNS/KMS services, set environment variables, and run integration tests. Use `-KeepRunning` / `--keep` to leave the container running.
+
+#### Manual Setup
+
+```bash
+docker run -d --name sourceflow-localstack \
+  -p 4566:4566 \
+  -e SERVICES=sqs,sns,kms \
+  -e EAGER_SERVICE_LOADING=1 \
+  localstack/localstack:latest
+```
+
+#### Environment Variables
+
+```bash
+export AWS_ENDPOINT_URL=http://localhost:4566
+export AWS_DEFAULT_REGION=us-east-1
+# LocalStack uses dummy credentials — test fixtures use BasicAWSCredentials("test", "test")
+```
+
+#### Integration Tests
+
+```csharp
+[Trait("Category", "Integration")]
+[Trait("Category", "RequiresLocalStack")]
+public class MyIntegrationTests : LocalStackRequiredTestBase
+{
+    [Fact]
+    public async Task Should_Process_Command_Through_SQS()
+    {
+        // Test against local SQS/SNS/KMS
+    }
+}
+```
+
+```bash
+# Run integration tests (LocalStack must be running)
+dotnet test --filter "Category=Integration&Category=RequiresLocalStack"
+```
+
+### Complete Cloud Application Example
+
+End-to-end setup with EF persistence, cloud messaging, and SQL-backed idempotency:
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+// 1. Register domain types
+EntityDbContext.RegisterAssembly(typeof(Program).Assembly);
+ViewModelDbContext.RegisterAssembly(typeof(Program).Assembly);
+
+// 2. Register SourceFlow core
+builder.Services.UseSourceFlow(typeof(Program).Assembly);
+
+// 3. Register EF persistence stores
+builder.Services.AddSourceFlowEfStores(builder.Configuration, options =>
+{
+    options.UseCommandStore("CommandStore");
+    options.UseEntityStore("EntityStore");
+    options.UseViewModelStore("ViewModelStore");
+});
+
+// 4. Register SQL-backed idempotency for multi-instance deployments
+builder.Services.AddSourceFlowIdempotency(
+    connectionString: builder.Configuration.GetConnectionString("IdempotencyStore"),
+    cleanupIntervalMinutes: 60);
+
+// 5. Configure AWS cloud messaging
+builder.Services.UseSourceFlowAws(
+    options =>
+    {
+        options.Region = RegionEndpoint.USEast1;
+        options.EnableEncryption = true;
+        options.KmsKeyId = "alias/sourceflow-key";
+        options.MaxConcurrentCalls = 10;
+    },
+    bus => bus
+        .Send
+            .Command<CreateOrderCommand>(q => q.Queue("orders.fifo"))
+        .Raise
+            .Event<OrderCreatedEvent>(t => t.Topic("order-events"))
+        .Listen.To
+            .CommandQueue("orders.fifo")
+        .Subscribe.To
+            .Topic("order-events"));
+
+// 6. Health checks
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<EntityDbContext>("entity-store")
+    .AddCheck<AwsHealthCheck>("aws");
+
+// 7. Observability
+builder.Services.AddSourceFlowTelemetry(options =>
+{
+    options.Enabled = true;
+    options.ServiceName = "OrderService";
+});
+
+var app = builder.Build();
+app.MapHealthChecks("/health");
+app.Run();
+```
+
+### IAM Permissions
+
+**Development** (broad access):
+```json
+{
+  "Statement": [
+    { "Action": ["sqs:*"], "Resource": "arn:aws:sqs:*:*:*", "Effect": "Allow" },
+    { "Action": ["sns:*"], "Resource": "arn:aws:sns:*:*:*", "Effect": "Allow" },
+    { "Action": ["sts:GetCallerIdentity"], "Resource": "*", "Effect": "Allow" }
+  ]
+}
+```
+
+**Production** (restricted to specific resources):
+```json
+{
+  "Statement": [
+    {
+      "Action": ["sqs:CreateQueue", "sqs:GetQueueUrl", "sqs:GetQueueAttributes",
+                  "sqs:SetQueueAttributes", "sqs:ReceiveMessage", "sqs:SendMessage",
+                  "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"],
+      "Resource": ["arn:aws:sqs:us-east-1:123456789012:orders.fifo"],
+      "Effect": "Allow"
+    },
+    {
+      "Action": ["sns:CreateTopic", "sns:GetTopicAttributes", "sns:Subscribe",
+                  "sns:Publish"],
+      "Resource": ["arn:aws:sns:us-east-1:123456789012:order-events"],
+      "Effect": "Allow"
+    },
+    {
+      "Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"],
+      "Resource": "arn:aws:kms:us-east-1:123456789012:key/your-key-id",
+      "Effect": "Allow"
+    },
+    {
+      "Action": ["sts:GetCallerIdentity"],
+      "Resource": "*",
+      "Effect": "Allow"
+    }
+  ]
+}
+```
+
+### Cloud Best Practices
+
+1. **Use FIFO queues for ordered operations** — commands that must be processed in sequence per entity
+2. **Use standard queues for independent operations** — notifications, emails, analytics
+3. **Group related commands to the same queue** — `CreateOrder`, `UpdateOrder`, `CancelOrder` all go to `orders.fifo`
+4. **Enable SQL-based idempotency in production** — in-memory is insufficient for multi-instance deployments
+5. **Enable KMS encryption for sensitive data** — PII, financial data, health records
+6. **Use infrastructure-as-code for production** — CloudFormation/Terraform for queues and topics; let bootstrapper handle dev only
+7. **Monitor health checks and metrics** — alert on `sourceflow.aws.message.processing_error` and circuit breaker state
+8. **Configure dead letter queues** — review failed messages regularly
+
+For detailed AWS configuration, IAM policies, and architecture diagrams, see the [SourceFlow.Cloud.AWS Documentation](SourceFlow.Cloud.AWS-README.md).
+
+---
+
 ## Implementation Guide
 
 ### Creating a Complete Feature
@@ -1479,23 +1869,11 @@ public class MoneyWithdrawn : Event<BankAccount>
 
 ```csharp
 public class AccountSaga : Saga<BankAccount>,
-    IHandles<CreateAccount>,
-    IHandlesWithEvent<CreateAccount, AccountCreated>,
-    IHandles<DepositMoney>,
-    IHandlesWithEvent<DepositMoney, MoneyDeposited>,
-    IHandles<WithdrawMoney>,
-    IHandlesWithEvent<WithdrawMoney, MoneyWithdrawn>
+                           IHandles<CreateAccount>,
+                           IHandles<DepositMoney>,
+                           IHandles<WithdrawMoney>
 {
-    public AccountSaga(
-        Lazy<ICommandPublisher> commandPublisher,
-        IEventQueue eventQueue,
-        IEntityStoreAdapter entityStore,
-        ILogger<ISaga> logger)
-        : base(commandPublisher, eventQueue, entityStore, logger)
-    {
-    }
-
-    public async Task<BankAccount> Handle(BankAccount entity, CreateAccount command)
+    public async Task Handle(CreateAccount command)
     {
         // Validation
         if (string.IsNullOrEmpty(command.Payload.AccountName))
@@ -1504,48 +1882,57 @@ public class AccountSaga : Saga<BankAccount>,
         if (command.Payload.InitialAmount <= 0)
             throw new ArgumentException("Initial amount must be positive");
 
-        // Update entity
-        entity.AccountName = command.Payload.AccountName;
-        entity.Balance = command.Payload.InitialAmount;
-        entity.CreatedOn = DateTime.UtcNow;
-        entity.ActiveOn = DateTime.UtcNow;
+        // Create entity
+        var account = new BankAccount
+        {
+            Id = command.Payload.Id,
+            AccountName = command.Payload.AccountName,
+            Balance = command.Payload.InitialAmount,
+            CreatedOn = DateTime.UtcNow,
+            ActiveOn = DateTime.UtcNow
+        };
+
+        // Persist to Entity Store
+        await repository.Persist(account);
+
+        // Raise event
+        await Raise(new AccountCreated(account));
 
         logger.LogInformation("Account created: {AccountId} for {Holder} with balance {Balance}",
-            entity.Id, entity.AccountName, entity.Balance);
-
-        // Return entity - framework automatically persists and raises AccountCreated event
-        return entity;
+            account.Id, account.AccountName, account.Balance);
     }
 
-    public async Task<BankAccount> Handle(BankAccount entity, DepositMoney command)
+    public async Task Handle(DepositMoney command)
     {
-        if (entity.IsClosed)
+        var account = await repository.Get<BankAccount>(command.Payload.Id);
+
+        if (account.IsClosed)
             throw new InvalidOperationException("Cannot deposit to closed account");
 
-        entity.Balance += command.Payload.Amount;
+        account.Balance += command.Payload.Amount;
+        await repository.Persist(account);
+        await Raise(new MoneyDeposited(account));
 
         logger.LogInformation("Deposited {Amount} to account {AccountId}. New balance: {Balance}",
-            command.Payload.Amount, entity.Id, entity.Balance);
-
-        // Return entity - framework automatically persists and raises MoneyDeposited event
-        return entity;
+            command.Payload.Amount, account.Id, account.Balance);
     }
 
-    public async Task<BankAccount> Handle(BankAccount entity, WithdrawMoney command)
+    public async Task Handle(WithdrawMoney command)
     {
-        if (entity.IsClosed)
+        var account = await repository.Get<BankAccount>(command.Payload.Id);
+
+        if (account.IsClosed)
             throw new InvalidOperationException("Cannot withdraw from closed account");
 
-        if (entity.Balance < command.Payload.Amount)
+        if (account.Balance < command.Payload.Amount)
             throw new InvalidOperationException("Insufficient funds");
 
-        entity.Balance -= command.Payload.Amount;
+        account.Balance -= command.Payload.Amount;
+        await repository.Persist(account);
+        await Raise(new MoneyWithdrawn(account));
 
         logger.LogInformation("Withdrew {Amount} from account {AccountId}. New balance: {Balance}",
-            command.Payload.Amount, entity.Id, entity.Balance);
-
-        // Return entity - framework automatically persists and raises MoneyWithdrawn event
-        return entity;
+            command.Payload.Amount, account.Id, account.Balance);
     }
 }
 ```
@@ -1609,21 +1996,14 @@ public class AccountViewModel : IViewModel
     public DateTime ActiveOn { get; set; }
 }
 
-public class AccountView : View<AccountViewModel>,
-    IProjectOn<AccountCreated>,
-    IProjectOn<MoneyDeposited>,
-    IProjectOn<MoneyWithdrawn>
+public class AccountView : View,
+                           IProjectOn<AccountCreated>,
+                           IProjectOn<MoneyDeposited>,
+                           IProjectOn<MoneyWithdrawn>
 {
-    public AccountView(
-        IViewModelStoreAdapter viewModelStore,
-        ILogger<IView> logger)
-        : base(viewModelStore, logger)
+    public async Task Apply(AccountCreated @event)
     {
-    }
-
-    public async Task<AccountViewModel> On(AccountCreated @event)
-    {
-        var viewModel = new AccountViewModel
+        var view = new AccountViewModel
         {
             Id = @event.Payload.Id,
             AccountName = @event.Payload.AccountName,
@@ -1635,36 +2015,33 @@ public class AccountView : View<AccountViewModel>,
             ActiveOn = @event.Payload.ActiveOn
         };
 
-        logger.LogInformation("Created view model for account {AccountId}", viewModel.Id);
+        await provider.Push(view);
 
-        // Return view model - framework automatically persists it
-        return viewModel;
+        logger.LogInformation("Created view model for account {AccountId}", view.Id);
     }
 
-    public async Task<AccountViewModel> On(MoneyDeposited @event)
+    public async Task Apply(MoneyDeposited @event)
     {
-        var viewModel = await Find<AccountViewModel>(@event.Payload.Id);
-        viewModel.CurrentBalance = @event.Payload.Balance;
-        viewModel.TransactionCount++;
-        viewModel.LastUpdated = DateTime.UtcNow;
+        var view = await provider.Find<AccountViewModel>(@event.Payload.Id);
+        view.CurrentBalance = @event.Payload.Balance;
+        view.TransactionCount++;
+        view.LastUpdated = DateTime.UtcNow;
 
-        logger.LogInformation("Updated view model for account {AccountId} after deposit", viewModel.Id);
+        await provider.Push(view);
 
-        // Return view model - framework automatically persists it
-        return viewModel;
+        logger.LogInformation("Updated view model for account {AccountId} after deposit", view.Id);
     }
 
-    public async Task<AccountViewModel> On(MoneyWithdrawn @event)
+    public async Task Apply(MoneyWithdrawn @event)
     {
-        var viewModel = await Find<AccountViewModel>(@event.Payload.Id);
-        viewModel.CurrentBalance = @event.Payload.Balance;
-        viewModel.TransactionCount++;
-        viewModel.LastUpdated = DateTime.UtcNow;
+        var view = await provider.Find<AccountViewModel>(@event.Payload.Id);
+        view.CurrentBalance = @event.Payload.Balance;
+        view.TransactionCount++;
+        view.LastUpdated = DateTime.UtcNow;
 
-        logger.LogInformation("Updated view model for account {AccountId} after withdrawal", viewModel.Id);
+        await provider.Push(view);
 
-        // Return view model - framework automatically persists it
-        return viewModel;
+        logger.LogInformation("Updated view model for account {AccountId} after withdrawal", view.Id);
     }
 }
 ```
@@ -1779,14 +2156,14 @@ SourceFlow provides high-level adapters for common operations:
 // Entity Store Adapter
 public interface IEntityStoreAdapter
 {
-    Task<TEntity> Persist<TEntity>(TEntity entity) where TEntity : class, IEntity;
+    Task Persist<TEntity>(TEntity entity) where TEntity : class, IEntity;
     Task<TEntity> Get<TEntity>(int id) where TEntity : class, IEntity;
 }
 
 // ViewModel Store Adapter
 public interface IViewModelStoreAdapter
 {
-    Task<TViewModel> Persist<TViewModel>(TViewModel model) where TViewModel : class, IViewModel;
+    Task Push<TViewModel>(TViewModel model) where TViewModel : class, IViewModel;
     Task<TViewModel> Find<TViewModel>(int id) where TViewModel : class, IViewModel;
 }
 
@@ -1797,37 +2174,6 @@ public interface ICommandStoreAdapter
     Task<IEnumerable<ICommand>> Retrieve(int entityId);
 }
 ```
-
-### View Base Class
-
-SourceFlow provides an abstract `View<TViewModel>` base class for building projections:
-
-```csharp
-public abstract class View<TViewModel> : IView
-    where TViewModel : class, IViewModel
-{
-    protected IViewModelStoreAdapter viewModelStore;
-    protected ILogger<IView> logger;
-
-    protected View(
-        IViewModelStoreAdapter viewModelStore,
-        ILogger<IView> logger);
-
-    // Find existing view model
-    protected Task<TViewModel> Find<TViewModel>(int id) where TViewModel : class, IViewModel;
-
-    // Persist view model (returns persisted instance)
-    protected Task<TViewModel> Persist<TViewModel>(TViewModel viewModel) where TViewModel : class, IViewModel;
-}
-```
-
-**Key Features:**
-- Projection handling via `IProjectOn<TEvent>` with signature: `Task<TViewModel> On(TEvent @event)`
-- View models are automatically persisted after On completes
-- Return null from On to skip persistence
-- Access to viewModelStore for finding existing view models
-- Built-in logging
-- Type-safe view model management
 
 ---
 
@@ -2253,51 +2599,22 @@ public class AccountDebited : Event<BankAccount> { }
 public class AccountChanged : Event<BankAccount> { }
 ```
 
-### 3. Saga Responsibility and Patterns
+### 3. Saga Responsibility
 
 ```csharp
-// ✅ Good: Single responsibility with automatic event raising
+// ✅ Good: Single responsibility
 public class AccountSaga : Saga<BankAccount>,
-    IHandles<CreateAccount>,
-    IHandlesWithEvent<CreateAccount, AccountCreated>,
-    IHandles<CloseAccount>,
-    IHandlesWithEvent<CloseAccount, AccountClosed>
+                           IHandles<CreateAccount>,
+                           IHandles<CloseAccount>
 {
-    public AccountSaga(
-        Lazy<ICommandPublisher> commandPublisher,
-        IEventQueue eventQueue,
-        IEntityStoreAdapter entityStore,
-        ILogger<ISaga> logger)
-        : base(commandPublisher, eventQueue, entityStore, logger)
-    {
-    }
-
-    public async Task<BankAccount> Handle(BankAccount entity, CreateAccount command)
-    {
-        // Update and return entity - framework handles persistence and event raising
-        entity.AccountName = command.Payload.AccountName;
-        entity.Balance = command.Payload.InitialAmount;
-        return entity;
-    }
-}
-
-// ❌ Bad: Missing IHandlesWithEvent (events won't be raised automatically)
-public class AccountSaga : Saga<BankAccount>,
-    IHandles<CreateAccount>  // Missing IHandlesWithEvent!
-{
-    public async Task<BankAccount> Handle(BankAccount entity, CreateAccount command)
-    {
-        entity.AccountName = command.Payload.AccountName;
-        return entity;
-        // No AccountCreated event will be raised!
-    }
+    // Handles account lifecycle only
 }
 
 // ❌ Bad: Multiple responsibilities
 public class MegaSaga : Saga<BankAccount>,
-    IHandles<CreateAccount>,
-    IHandles<ProcessLoan>,
-    IHandles<SendEmail>
+                        IHandles<CreateAccount>,
+                        IHandles<ProcessLoan>,
+                        IHandles<SendEmail>
 {
     // Too many responsibilities
 }
@@ -2321,87 +2638,35 @@ var serviceProvider = services.BuildServiceProvider();
 // Types may not be discovered reliably
 ```
 
-### 5. View/Projection Patterns
+### 5. Error Handling
 
 ```csharp
-// ✅ Good: Inherit from View<TViewModel> and return view model
-public class AccountView : View<AccountViewModel>,
-    IProjectOn<AccountCreated>,
-    IProjectOn<MoneyDeposited>
+public class AccountSaga : Saga<BankAccount>
 {
-    public AccountView(
-        IViewModelStoreAdapter viewModelStore,
-        ILogger<IView> logger)
-        : base(viewModelStore, logger)
-    {
-    }
-
-    public async Task<AccountViewModel> On(AccountCreated @event)
-    {
-        var viewModel = new AccountViewModel
-        {
-            Id = @event.Payload.Id,
-            AccountName = @event.Payload.AccountName,
-            CurrentBalance = @event.Payload.Balance
-        };
-        // Return view model - framework automatically persists it
-        return viewModel;
-    }
-
-    public async Task<AccountViewModel> On(MoneyDeposited @event)
-    {
-        var viewModel = await Find<AccountViewModel>(@event.Payload.Id);
-        viewModel.CurrentBalance += @event.Payload.Amount;
-        return viewModel;
-    }
-}
-
-// ❌ Bad: Old pattern - manually calling persistence
-public class AccountView : IProjectOn<AccountCreated>
-{
-    private IViewModelStoreAdapter provider;
-
-    public async Task Apply(AccountCreated @event)
-    {
-        var viewModel = new AccountViewModel { /* ... */ };
-        await provider.Push(viewModel);  // Manual persistence - not needed!
-    }
-}
-```
-
-### 6. Error Handling
-
-```csharp
-public class AccountSaga : Saga<BankAccount>,
-    IHandles<WithdrawMoney>,
-    IHandlesWithEvent<WithdrawMoney, MoneyWithdrawn>
-{
-    public async Task<BankAccount> Handle(BankAccount entity, WithdrawMoney command)
+    public async Task Handle(WithdrawMoney command)
     {
         try
         {
-            // Validate business rules
-            if (entity.IsClosed)
-                throw new AccountClosedException($"Account {entity.Id} is closed");
+            var account = await repository.Get<BankAccount>(command.Payload.Id);
 
-            if (entity.Balance < command.Payload.Amount)
-                throw new InsufficientFundsException($"Insufficient funds in account {entity.Id}");
+            // Validate business rules
+            if (account.IsClosed)
+                throw new AccountClosedException($"Account {account.Id} is closed");
+
+            if (account.Balance < command.Payload.Amount)
+                throw new InsufficientFundsException($"Insufficient funds in account {account.Id}");
 
             // Process transaction
-            entity.Balance -= command.Payload.Amount;
-
-            logger.LogInformation("Withdrew {Amount} from account {AccountId}",
-                command.Payload.Amount, entity.Id);
-
-            // Return entity - framework persists and raises MoneyWithdrawn event
-            return entity;
+            account.Balance -= command.Payload.Amount;
+            await repository.Persist(account);
+            await Raise(new MoneyWithdrawn(account));
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to process withdrawal for account {AccountId}",
                 command.Payload.Id);
 
-            // Optionally publish failure event
+            // Publish failure event if needed
             await Raise(new WithdrawalFailed(new WithdrawalFailureDetails
             {
                 AccountId = command.Payload.Id,
@@ -2415,7 +2680,7 @@ public class AccountSaga : Saga<BankAccount>,
 }
 ```
 
-### 7. Database Migrations
+### 6. Database Migrations
 
 ```csharp
 // ✅ Good: Use ApplyMigrations for dynamic types
@@ -2430,7 +2695,7 @@ viewModelContext.ApplyMigrations(); // Creates tables for view models
 // dotnet ef database update
 ```
 
-### 8. Production Monitoring
+### 7. Production Monitoring
 
 ```csharp
 // ✅ Good: Enable observability in production
@@ -2454,7 +2719,7 @@ services.UseSourceFlow();
 // Can't diagnose performance issues or failures
 ```
 
-### 9. Resilience Configuration
+### 8. Resilience Configuration
 
 ```csharp
 // ✅ Good: Enable resilience for production databases
@@ -2470,7 +2735,7 @@ services.AddSourceFlowEfStores(options =>
 services.AddSourceFlowEfStores(connectionString);
 ```
 
-### 10. Command Serialization Requirements
+### 9. Command Serialization Requirements
 
 ```csharp
 // ✅ Good: Command with parameterless constructor
@@ -2677,6 +2942,53 @@ services.AddSourceFlowEfStoresWithCustomProvider(options =>
 
 The `AddSourceFlowEfStores` methods without "CustomProvider" use SQL Server by default.
 
+### Q: How do I add AWS cloud messaging to my application?
+
+**A:** Install `SourceFlow.Cloud.AWS` and configure using the fluent API:
+
+```csharp
+dotnet add package SourceFlow.Cloud.AWS
+```
+
+```csharp
+services.UseSourceFlowAws(
+    options => { options.Region = RegionEndpoint.USEast1; },
+    bus => bus
+        .Send.Command<MyCommand>(q => q.Queue("my-queue.fifo"))
+        .Raise.Event<MyEvent>(t => t.Topic("my-events"))
+        .Listen.To.CommandQueue("my-queue.fifo")
+        .Subscribe.To.Topic("my-events"));
+```
+
+The bootstrapper automatically provisions SQS queues, SNS topics, and subscriptions at startup.
+
+### Q: Do I need to create SQS queues and SNS topics manually?
+
+**A:** No. The `AwsBusBootstrapper` runs as an `IHostedService` and creates all required resources at startup. All operations are idempotent. For production, consider using CloudFormation/Terraform for resource management and letting the bootstrapper verify they exist.
+
+### Q: How do I prevent duplicate message processing in multi-instance deployments?
+
+**A:** Use SQL-based idempotency from `SourceFlow.Stores.EntityFramework`:
+
+```csharp
+services.AddSourceFlowIdempotency(
+    connectionString: configuration.GetConnectionString("IdempotencyStore"),
+    cleanupIntervalMinutes: 60);
+```
+
+This uses database transactions for thread-safe duplicate detection across instances. For single-instance deployments, the default `InMemoryIdempotencyService` is sufficient.
+
+### Q: How do I test AWS integrations locally?
+
+**A:** Use LocalStack with the provided scripts:
+
+```bash
+./tests/SourceFlow.Cloud.AWS.Tests/run-integration-tests.ps1   # Windows
+./tests/SourceFlow.Cloud.AWS.Tests/run-integration-tests.sh    # Linux/macOS
+```
+
+Or manually start LocalStack via Docker and set `AWS_ENDPOINT_URL=http://localhost:4566`.
+
 ### Q: What's the difference between EnsureCreated() and ApplyMigrations()?
 
 **A:**
@@ -2760,14 +3072,25 @@ Set naming conventions BEFORE calling `ApplyMigrations()` to ensure tables are c
 6. **Configure Observability**: Use appropriate sampling rates for production (1-10%)
 7. **Enable Resilience**: Use Polly policies for fault tolerance in production
 
+### Cloud Deployment
+
+1. **Enable SQL-based idempotency**: Required for multi-instance deployments processing shared queues
+2. **Enable KMS encryption**: For messages containing sensitive data (PII, financial, health)
+3. **Use FIFO queues**: For commands requiring ordered processing per entity
+4. **Configure dead letter queues**: Monitor and reprocess failed messages
+5. **Restrict IAM permissions**: Scope SQS/SNS/KMS access to specific resource ARNs
+6. **Monitor cloud health checks**: `AwsHealthCheck` validates SQS, SNS, and KMS connectivity
+7. **Use infrastructure-as-code**: CloudFormation or Terraform for production AWS resources
+
 ### Monitoring
 
 ```csharp
-// Health checks
+// Health checks (database + AWS)
 services.AddHealthChecks()
     .AddDbContextCheck<CommandDbContext>("commandstore")
     .AddDbContextCheck<EntityDbContext>("entitystore")
-    .AddDbContextCheck<ViewModelDbContext>("viewmodelstore");
+    .AddDbContextCheck<ViewModelDbContext>("viewmodelstore")
+    .AddCheck<AwsHealthCheck>("aws");  // SQS, SNS, KMS connectivity
 
 // OpenTelemetry metrics and tracing
 services.AddSourceFlowTelemetry("ProductionApp", "1.0.0");
@@ -2779,6 +3102,9 @@ services.AddOpenTelemetry()
 // - Operation latency: sourceflow.domain.operation.duration (P50/P95/P99)
 // - Circuit breaker state: polly.circuit_breaker.state
 // - GC pressure: dotnet.gc.collections (reduced with ArrayPool)
+// - AWS dispatch: sourceflow.aws.command.dispatched / dispatch_duration
+// - AWS errors: sourceflow.aws.message.processing_error
+// - AWS events: sourceflow.aws.event.published / publish_duration
 ```
 
 ### Deployment
@@ -2827,6 +3153,8 @@ public class MyCommand : Command<MyPayload>
 
 - **GitHub Repository**: [https://github.com/CodeShayk/SourceFlow.Net](https://github.com/CodeShayk/SourceFlow.Net)
 - **Documentation**: [https://github.com/CodeShayk/SourceFlow.Net/wiki](https://github.com/CodeShayk/SourceFlow.Net/wiki)
+- **AWS Cloud Documentation**: [SourceFlow.Cloud.AWS README](SourceFlow.Cloud.AWS-README.md)
+- **Entity Framework Documentation**: [SourceFlow.Stores.EntityFramework README](SourceFlow.Stores.EntityFramework-README.md)
 - **Issues**: [https://github.com/CodeShayk/SourceFlow.Net/issues](https://github.com/CodeShayk/SourceFlow.Net/issues)
 - **Discussions**: [https://github.com/CodeShayk/SourceFlow.Net/discussions](https://github.com/CodeShayk/SourceFlow.Net/discussions)
 
@@ -2838,6 +3166,6 @@ SourceFlow.Net is released under the MIT License, making it free for both commer
 
 ## Conclusion
 
-SourceFlow.Net provides a robust, scalable foundation for building event-sourced applications with .NET. By combining Event Sourcing, Domain-Driven Design, and CQRS patterns with flexible Entity Framework persistence, it enables developers to create maintainable, auditable, and performant systems.
+SourceFlow.Net provides a robust, scalable foundation for building event-sourced applications with .NET. By combining Event Sourcing, Domain-Driven Design, and CQRS patterns with flexible Entity Framework persistence and cloud-native AWS messaging, it enables developers to create maintainable, auditable, and performant distributed systems.
 
-**Start your journey with SourceFlow.Net today and build better software with events as your foundation!**
+**Start your journey to build better software with events as your foundation!**
